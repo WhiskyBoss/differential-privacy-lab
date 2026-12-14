@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>差分隱私實驗室 Differential Privacy Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0b1220;color:#e8eefc}
+header{max-width:1100px;margin:auto;padding:20px 16px 6px}h1{margin:0;font-size:clamp(22px,5vw,34px)}
+.sub{color:#a9bce0;line-height:1.65}main{max-width:1100px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+.card{background:#131e33;border:1px solid #26395e;border-radius:14px;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px}
+label{font-size:13px;color:#a9bce0;display:grid;gap:5px}select,input{background:#0a1120;color:#fff;border:1px solid #35507f;border-radius:8px;padding:9px;width:100%}
+button{background:#38bdf8;color:#04121f;border:0;border-radius:9px;padding:10px 16px;font-weight:800;cursor:pointer}
+button.alt{background:#1e2c47;color:#dbeafe}canvas{width:100%;height:auto;background:#0a1120;border-radius:10px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid #26395e;padding:6px;text-align:left}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}.kpi div{background:#0d1730;border-radius:10px;padding:12px}.kpi b{font-size:21px;display:block}
+.bar{height:16px;background:#0a1120;border-radius:8px;overflow:hidden}.bar i{display:block;height:100%;background:#38bdf8}
+.warn{color:#fbbf24}.ok{color:#6ee7b7}.bad{color:#f87171}
+footer{max-width:1100px;margin:auto;padding:0 16px 28px;color:#8fa5c9;font-size:13px;line-height:1.7}
+</style></head><body>
+<header><h1>🔐 差分隱私實驗室</h1><p class="sub">Differential Privacy Lab — Laplace／Gaussian 機制加噪、ε 預算組合記帳（composition accounting）、重識別攻擊對照。</p>
+<p class="sub"><b>純本機模擬、絕不上傳：</b>所有資料都是瀏覽器內以種子產生的合成範例資料（教學模型），不收集、不傳送任何真實個人資料。</p></header>
+<main>
+<section class="card"><h2>① 查詢加噪實驗</h2><div class="grid">
+<label>機制<select id="mech"><option value="laplace">Laplace（ε-DP）</option><option value="gaussian">Gaussian（(ε,δ)-DP）</option></select></label>
+<label>ε epsilon<input id="eps" type="number" step="0.05" min="0.01" max="10" value="0.5"></label>
+<label>δ delta（Gaussian）<input id="delta" type="number" step="0.00001" value="0.00001"></label>
+<label>查詢<select id="query"><option value="count">計數 Count（Δ=1）</option><option value="meanIncome">平均月收入（截斷後 Δ 見說明）</option><option value="sumIncome">總收入 Sum（截斷）</option></select></label>
+<label>資料筆數 n<input id="n" type="number" min="10" max="5000" value="500"></label>
+<label>重複查詢次數<input id="reps" type="number" min="10" max="2000" value="400"></label>
+<label>種子 Seed<input id="seed" type="number" value="7"></label>
+</div>
+<p><button id="run">▶ 執行模擬</button> <button class="alt" id="addQuery">＋ 把這次查詢記入預算帳本</button></p>
+<div class="kpi"><div>真值 True<b id="kTrue">—</b></div><div>敏感度 Δ<b id="kSens">—</b></div>
+<div>噪聲尺度 b／σ<b id="kScale">—</b></div><div>理論噪聲 SD<b id="kSd">—</b></div>
+<div>經驗平均誤差<b id="kErr">—</b></div><div>95% 噪聲區間 ±<b id="kCi">—</b></div></div>
+<canvas id="hist" width="960" height="320"></canvas>
+<p class="sub">直方圖：重複查詢的加噪結果分布（黃線＝真值）。ε 越小噪聲越大、隱私越強但效用越低。收入先截斷（clipping）到 [0, 200000] 元，敏感度才有界：sum 的 Δ=200000、mean 的 Δ=200000/n、count 的 Δ=1。</p></section>
+
+<section class="card"><h2>② ε 預算組合記帳</h2>
+<div class="grid"><label>總預算 ε_total<input id="budget" type="number" step="0.1" min="0.1" value="2"></label>
+<label>組合方式<select id="comp"><option value="basic">基本組合 Basic（Σεᵢ）</option><option value="advanced">進階組合 Advanced</option><option value="parallel">平行組合 Parallel（不相交子集，取 max）</option></select></label></div>
+<p class="sub">進階組合（教學模型，Dwork–Roth 定理 3.20 型式）：ε' = √(2k·ln(1/δ'))·ε + kε(e^ε−1)，δ' 取 1e-5，假設每筆 ε 相同取平均近似——正式部署請用 RDP／zCDP 記帳器。</p>
+<div class="bar"><i id="budgetBar" style="width:0%"></i></div><p id="budgetText"></p><div id="ledger"></div>
+<p><button class="alt" id="clearLedger">清空帳本</button></p></section>
+
+<section class="card"><h2>③ 重識別攻擊對照</h2>
+<p class="sub">左：直接釋出準識別子（年齡層×性別×郵遞區號前3碼）時，有多少人是<b>唯一</b>的（k=1，可被連結攻擊重識別）。右：差分隱私查詢下，攻擊者反覆查詢取平均能把噪聲壓到多低——但每次查詢都消耗預算，帳本會擋下超支。</p>
+<p><button id="attack">▶ 執行攻擊對照</button></p><div id="attackOut"></div>
+<canvas id="attackCv" width="960" height="280"></canvas></section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途之教學模型／示意工具，資料為本機產生的合成範例，不構成隱私工程、資安或法遵專業建議；正式系統應採用經審查的差分隱私函式庫與記帳方法。純本機模擬、絕不上傳：本頁不收集、不傳送任何資料。</footer>
+<script>
+"use strict";
+function seededRng(seed){let a=(seed>>>0)||1;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+var CLIP=200000;
+function clamp(x,lo,hi){return Math.max(lo,Math.min(hi,x));}
+/* Laplace：scale b=Δ/ε，逆 CDF 抽樣；Var=2b² */
+function laplaceScale(sensitivity,epsilon){if(epsilon<=0)throw new Error("epsilon must be > 0");return sensitivity/epsilon;}
+function laplaceSample(rng,b){var u=rng()-0.5;if(u===0)return 0;
+ return -b*Math.sign(u)*Math.log(1-2*Math.abs(u));}
+function laplacePdf(x,b){return Math.exp(-Math.abs(x)/b)/(2*b);}
+function laplaceCdf(x,b){return x<0?0.5*Math.exp(x/b):1-0.5*Math.exp(-x/b);}
+/* Gaussian：經典校準 σ = Δ·sqrt(2 ln(1.25/δ))/ε（ε∈(0,1) 的 (ε,δ)-DP） */
+function gaussianSigma(sensitivity,epsilon,delta){
+ if(epsilon<=0||delta<=0||delta>=1)throw new Error("bad epsilon/delta");
+ return sensitivity*Math.sqrt(2*Math.log(1.25/delta))/epsilon;}
+function gaussianSample(rng,sigma){ // Box–Muller
+ var u1=Math.max(rng(),1e-12),u2=rng();
+ return sigma*Math.sqrt(-2*Math.log(u1))*Math.cos(2*Math.PI*u2);}
+/* 合成資料（種子決定，純本機） */
+function genData(n,seed){var rng=seededRng(seed),rows=[];
+ for(var i=0;i<n;i++){var income=Math.round(clamp(45000+gaussianSample(rng,22000),8000,320000));
+  rows.push({income:income,ageBand:Math.floor(rng()*6),sex:rng()<0.5?"F":"M",
+   zip3:String(100+Math.floor(rng()*40))});}
+ return rows;}
+function sensitivity(query,n){if(query==="count")return 1;
+ if(query==="sumIncome")return CLIP;if(query==="meanIncome")return CLIP/n;throw new Error("unknown query");}
+function trueValue(rows,query){
+ if(query==="count")return rows.length;
+ var s=rows.reduce(function(a,r){return a+clamp(r.income,0,CLIP);},0);
+ return query==="sumIncome"?s:s/rows.length;}
+function noisyQuery(rows,query,mech,epsilon,delta,rng){
+ var sens=sensitivity(query,rows.length),truth=trueValue(rows,query),noise,scale;
+ if(mech==="gaussian"){scale=gaussianSigma(sens,epsilon,delta);noise=gaussianSample(rng,scale);}
+ else{scale=laplaceScale(sens,epsilon);noise=laplaceSample(rng,scale);}
+ return {truth:truth,value:truth+noise,noise:noise,sensitivity:sens,scale:scale};}
+/* 組合記帳 */
+function composeBasic(epsList){return epsList.reduce(function(a,e){return a+e;},0);}
+function composeParallel(epsList){return epsList.length?Math.max.apply(null,epsList):0;}
+function composeAdvanced(epsList,deltaPrime){
+ if(!epsList.length)return 0;deltaPrime=deltaPrime||1e-5;
+ var k=epsList.length,eps=composeBasic(epsList)/k;
+ return Math.sqrt(2*k*Math.log(1/deltaPrime))*eps+k*eps*(Math.exp(eps)-1);}
+function compose(epsList,mode){return mode==="parallel"?composeParallel(epsList):
+ mode==="advanced"?composeAdvanced(epsList):composeBasic(epsList);}
+/* 重識別：準識別子唯一性 */
+function uniqueness(rows){var counts={};
+ rows.forEach(function(r){var k=r.ageBand+"|"+r.sex+"|"+r.zip3;counts[k]=(counts[k]||0)+1;});
+ var unique=rows.filter(function(r){return counts[r.ageBand+"|"+r.sex+"|"+r.zip3]===1;}).length;
+ var ks=Object.keys(counts).map(function(k){return counts[k];});
+ return {unique:unique,uniqueFrac:rows.length?unique/rows.length:0,
+   groups:ks.length,minK:ks.length?Math.min.apply(null,ks):0};}
+/* 平均攻擊：同一查詢重複 m 次取平均，噪聲 SD 降為原 SD/√m，但總 ε=m·ε_query */
+function averagingAttack(rows,query,epsilon,ms,seed){
+ var rng=seededRng(seed),truth=trueValue(rows,query);
+ return ms.map(function(m){var sum=0;
+   for(var i=0;i<m;i++)sum+=noisyQuery(rows,query,"laplace",epsilon,0,rng).value;
+   var avg=sum/m;return {m:m,estimate:avg,error:Math.abs(avg-truth),totalEpsilon:m*epsilon};});}
+
+var ledger=[],lastSim=null;
+function fmt(x){return Math.abs(x)>=1000?x.toLocaleString("en-US",{maximumFractionDigits:0}):x.toFixed(3);}
+function runSim(){
+ var mech=document.getElementById("mech").value,eps=+document.getElementById("eps").value,
+ delta=+document.getElementById("delta").value,query=document.getElementById("query").value,
+ n=+document.getElementById("n").value,reps=+document.getElementById("reps").value,seed=+document.getElementById("seed").value;
+ var rows=genData(n,seed),rng=seededRng(seed*1000+17),vals=[],truth=trueValue(rows,query);
+ var sens=sensitivity(query,n),scale=mech==="gaussian"?gaussianSigma(sens,eps,delta):laplaceScale(sens,eps);
+ for(var i=0;i<reps;i++)vals.push(noisyQuery(rows,query,mech,eps,delta,rng).value);
+ var mean=vals.reduce(function(a,v){return a+v;},0)/reps;
+ var mae=vals.reduce(function(a,v){return a+Math.abs(v-truth);},0)/reps;
+ var sd=mech==="gaussian"?scale:scale*Math.SQRT2;
+ var ci=mech==="gaussian"?1.96*scale:-scale*Math.log(0.05); // Laplace 95% 雙尾: b*ln(20)
+ lastSim={mech:mech,eps:eps,query:query,truth:truth,vals:vals,scale:scale};
+ document.getElementById("kTrue").textContent=fmt(truth);
+ document.getElementById("kSens").textContent=fmt(sens);
+ document.getElementById("kScale").textContent=fmt(scale);
+ document.getElementById("kSd").textContent=fmt(sd);
+ document.getElementById("kErr").textContent=fmt(mae);
+ document.getElementById("kCi").textContent=fmt(ci);
+ drawHist(vals,truth);}
+function drawHist(vals,truth){var cv=document.getElementById("hist");if(!cv||!cv.getContext)return;
+ var ctx=cv.getContext("2d");if(!ctx)return;var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+ var lo=Math.min.apply(null,vals.concat([truth])),hi=Math.max.apply(null,vals.concat([truth]));
+ if(hi===lo){hi+=1;lo-=1;}var B=36,bins=new Array(B).fill(0);
+ vals.forEach(function(v){var i=Math.min(B-1,Math.floor((v-lo)/(hi-lo)*B));bins[i]++;});
+ var mx=Math.max.apply(null,bins);
+ ctx.fillStyle="#38bdf8";bins.forEach(function(c,i){var h=c/mx*(H-60);
+  ctx.fillRect(50+i*(W-70)/B,H-40-h,(W-70)/B-2,h);});
+ var tx=50+(truth-lo)/(hi-lo)*(W-70);ctx.strokeStyle="#fbbf24";ctx.lineWidth=3;
+ ctx.beginPath();ctx.moveTo(tx,15);ctx.lineTo(tx,H-40);ctx.stroke();
+ ctx.fillStyle="#e8eefc";ctx.font="13px sans-serif";
+ ctx.fillText(fmt(lo),50,H-18);ctx.fillText("真值 "+fmt(truth),Math.min(tx+6,W-130),28);ctx.fillText(fmt(hi),W-110,H-18);}
+function renderLedger(){
+ var budget=+document.getElementById("budget").value,mode=document.getElementById("comp").value;
+ var epsList=ledger.map(function(q){return q.eps;}),spent=compose(epsList,mode);
+ var pct=budget>0?Math.min(100,spent/budget*100):0;
+ var bar=document.getElementById("budgetBar");bar.style.width=pct+"%";
+ bar.style.background=spent>budget?"#f87171":pct>75?"#fbbf24":"#38bdf8";
+ document.getElementById("budgetText").innerHTML="已用 ε = <b>"+spent.toFixed(3)+"</b> / 預算 "+budget+
+  "（"+mode+" 組合，"+ledger.length+" 筆查詢）"+
+  (spent>budget?' <span class="bad">⚠️ 超出預算！應拒絕後續查詢。</span>':' <span class="ok">✓ 在預算內</span>');
+ document.getElementById("ledger").innerHTML=ledger.length?
+  "<table><tr><th>#</th><th>查詢</th><th>機制</th><th>ε</th><th>累計（基本）</th></tr>"+
+  ledger.map(function(q,i){return "<tr><td>"+(i+1)+"</td><td>"+q.query+"</td><td>"+q.mech+"</td><td>"+q.eps+"</td><td>"+
+   composeBasic(epsList.slice(0,i+1)).toFixed(3)+"</td></tr>";}).join("")+"</table>":"<p class='sub'>帳本是空的。</p>";}
+function runAttack(){
+ var n=+document.getElementById("n").value,seed=+document.getElementById("seed").value,eps=+document.getElementById("eps").value;
+ var rows=genData(n,seed),u=uniqueness(rows);
+ var atk=averagingAttack(rows,"count",eps,[1,5,20,100],seed+99);
+ document.getElementById("attackOut").innerHTML=
+  "<p>直接釋出準識別子："+n+" 人中 <b class='bad'>"+u.unique+" 人（"+(u.uniqueFrac*100).toFixed(1)+"%）</b>在（年齡層×性別×郵遞區號）組合上唯一（k=1），最小群體 k="+u.minK+"，共 "+u.groups+" 組——這些人可被外部資料連結重識別。</p>"+
+  "<table><tr><th>平均攻擊查詢次數 m</th><th>估計計數</th><th>誤差</th><th>消耗總 ε（基本組合）</th></tr>"+
+  atk.map(function(a){return "<tr><td>"+a.m+"</td><td>"+a.estimate.toFixed(2)+"</td><td>"+a.error.toFixed(2)+"</td><td>"+a.totalEpsilon.toFixed(2)+"</td></tr>";}).join("")+
+  "</table><p class='sub'>重點：平均攻擊確實能壓低噪聲（SD ∝ 1/√m），但每查一次就花 ε——預算記帳正是為了擋下這種重複查詢。真值計數 = "+n+"。</p>";
+ var cv=document.getElementById("attackCv");if(cv&&cv.getContext){var ctx=cv.getContext("2d");
+  if(ctx){var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+   var mx=Math.max.apply(null,atk.map(function(a){return a.error;}))||1;
+   atk.forEach(function(a,i){var h=a.error/mx*(H-70),x=90+i*(W-160)/atk.length;
+    ctx.fillStyle="#f87171";ctx.fillRect(x,H-45-h,70,h);
+    ctx.fillStyle="#e8eefc";ctx.font="13px sans-serif";
+    ctx.fillText("m="+a.m,x+8,H-24);ctx.fillText(a.error.toFixed(1),x+8,H-55-h);});
+   ctx.fillText("平均攻擊誤差 vs 查詢次數",90,24);}}}
+document.getElementById("run").addEventListener("click",runSim);
+document.getElementById("addQuery").addEventListener("click",function(){
+ ledger.push({query:document.getElementById("query").value,mech:document.getElementById("mech").value,
+  eps:+document.getElementById("eps").value});renderLedger();});
+document.getElementById("clearLedger").addEventListener("click",function(){ledger=[];renderLedger();});
+document.getElementById("budget").addEventListener("input",renderLedger);
+document.getElementById("comp").addEventListener("change",renderLedger);
+document.getElementById("attack").addEventListener("click",runAttack);
+runSim();renderLedger();runAttack();
+window.__app={seededRng:seededRng,laplaceScale:laplaceScale,laplaceSample:laplaceSample,laplacePdf:laplacePdf,
+ laplaceCdf:laplaceCdf,gaussianSigma:gaussianSigma,gaussianSample:gaussianSample,genData:genData,
+ sensitivity:sensitivity,trueValue:trueValue,noisyQuery:noisyQuery,composeBasic:composeBasic,
+ composeParallel:composeParallel,composeAdvanced:composeAdvanced,compose:compose,uniqueness:uniqueness,
+ averagingAttack:averagingAttack,CLIP:CLIP,getLedger:function(){return ledger;}};
+</script></body></html>
